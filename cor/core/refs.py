@@ -83,3 +83,41 @@ def generate_citekey(
 def get_ref_path(citekey: str, notes_dir: Path) -> Path:
     """Get path for a reference file."""
     return get_ref_dir(notes_dir) / f"{citekey}.md"
+
+
+PDF_GITIGNORE_ENTRY = "ref/pdf/"
+
+
+def get_pdf_dir(notes_dir: Path) -> Path:
+    """Return the directory holding reference PDFs (``ref/pdf/``).
+
+    PDFs are binary and large, so they are kept out of git: see
+    :func:`ensure_pdf_gitignored`.
+    """
+    return get_ref_dir(notes_dir) / "pdf"
+
+
+def get_pdf_path(citekey: str, notes_dir: Path) -> Path:
+    """Get the PDF path for a reference."""
+    return get_pdf_dir(notes_dir) / f"{citekey}.pdf"
+
+
+def ensure_pdf_gitignored(notes_dir: Path) -> bool:
+    """Make sure the vault's ``.gitignore`` excludes ``ref/pdf/``.
+
+    Vaults created before PDFs were supported lack the entry, so it is added
+    lazily the first time a PDF is stored.
+
+    Returns:
+        True if the ``.gitignore`` was modified.
+    """
+    gitignore = notes_dir / ".gitignore"
+    text = gitignore.read_text() if gitignore.exists() else ""
+    lines = {ln.strip() for ln in text.splitlines()}
+    if PDF_GITIGNORE_ENTRY in lines or "/" + PDF_GITIGNORE_ENTRY in lines:
+        return False
+    if text and not text.endswith("\n"):
+        text += "\n"
+    text += f"# Reference PDFs (binary, kept out of git)\n{PDF_GITIGNORE_ENTRY}\n"
+    gitignore.write_text(text)
+    return True

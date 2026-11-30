@@ -117,8 +117,10 @@ def lookup_arxiv(doi: str) -> Optional[CrossrefResult]:
 
     arxiv_id = _extract_arxiv_id(doi)
     try:
+        # Client.results() is the supported API; Search.results() was
+        # deprecated in arxiv 2.0 and removed later.
         search = arxiv.Search(id_list=[arxiv_id])
-        results = list(search.results())
+        results = list(arxiv.Client().results(search))
         if not results:
             return None
         r = results[0]
@@ -165,7 +167,8 @@ def lookup_arxiv(doi: str) -> Optional[CrossrefResult]:
             volume=None,
             pages=None,
         )
-    except Exception:
+    except Exception as e:
+        print(f"arXiv lookup failed: {e}")
         return None
 
 
@@ -289,3 +292,80 @@ def extract_doi_from_url(url: str) -> Optional[str]:
         doi = m.group(1).rstrip(".,;")
         return doi, "publisher"
     return None, None
+
+
+_PDF_USER_AGENT = "cortex-pkm (reference manager)"
+
+
+def find_pdf_url(doi: str) -> Optional[str]:
+    """Find a freely downloadable PDF URL for a DOI.
+
+    - arXiv DOIs map directly to ``https://arxiv.org/pdf/<id>``.
+    - Other DOIs are looked up on Unpaywall, which requires a contact email.
+      It is only queried when ``UNPAYWALL_EMAIL`` (env) or ``unpaywall_email``
+      (config) is set, so no personal data is sent unless opted in.
+
+    Returns:
+        A URL, or None if no open-access PDF is known.
+    """
+    import json
+    import os
+    import urllib.parse
+    import urllib.request
+
+    arxiv_id = _extract_arxiv_id(doi)
+    if arxiv_id:
+        return f"https://arxiv.org/pdf/{arxiv_id}"
+
+    from .config import load_config
+
+    email = os.environ.get("UNPAYWALL_EMAIL") or load_config().get("unpaywall_email")
+    if not email:
+        return None
+
+    api = (
+        "https://api.unpaywall.org/v2/"
+        f"{urllib.parse.quote(doi, safe='/')}?email={urllib.parse.quote(email)}"
+    )
+    try:
+        req = urllib.request.Request(api, headers={"User-Agent": _PDF_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.load(resp)
+    except Exception:
+        return None
+
+    locations = [data.get("best_oa_location")] + list(data.get("oa_locations") or [])
+    for loc in locations:
+        if loc and loc.get("url_for_pdf"):
+            return loc["url_for_pdf"]
+    return None
+
+
+def download_pdf(url: str, dest) -> bool:
+    """Download a PDF to ``dest``, refusing anything that is not a PDF.
+
+    Publishers often answer PDF links with an HTML landing or login page; the
+    ``%PDF`` magic bytes are checked so such pages are never saved as PDFs.
+    The file is written to a temporary sibling and renamed, so an interrupted
+    download never leaves a truncated PDF behind.
+
+    Returns:
+        True if a PDF was saved.
+    """
+    import urllib.request
+    from pathlib import Path
+
+    dest = Path(dest)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": _PDF_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
+    except Exception:
+        return False
+    if not data.startswith(b"%PDF"):
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.part")
+    tmp.write_bytes(data)
+    tmp.replace(dest)
+    return True
