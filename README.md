@@ -535,6 +535,9 @@ cor ref add https://doi.org/10.1101/2025.07.24.666581
 # Add from publisher URL (DOI embedded in path)
 cor ref add https://www.biorxiv.org/content/10.1101/2025.07.24.666581v1
 
+# Add from a bioRxiv/medRxiv PDF link (version and .full.pdf are stripped)
+cor ref add https://www.biorxiv.org/content/10.1101/2025.07.24.666581v1.full.pdf
+
 # Add from arXiv ID
 cor ref add 1706.03762
 

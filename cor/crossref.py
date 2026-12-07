@@ -111,6 +111,59 @@ def _extract_arxiv_id(url: str) -> Optional[str]:
     return None
 
 
+_RXIV_URL = re.compile(
+    r"(?:bio|med)rxiv\.org/content/(?:\w+/)?"  # optional "biorxiv/" segment
+    r"(?:early/\d{4}/\d{2}/\d{2}/)?"
+    r"(10\.\d{4,}/[^\s/?#]+)",
+    re.IGNORECASE,
+)
+# Version marker and everything after it: v1, v1.full, v2.full.pdf, v1.full.pdf+html
+_RXIV_VERSION_TAIL = re.compile(r"v\d+(?:\.[A-Za-z][\w+-]*)*$")
+# Page suffixes that can appear without a version marker
+_RXIV_PAGE_TAIL = re.compile(
+    r"(?:\.(?:full|abstract|short|long|pdf|pdf\+html|full-text|figures-only|"
+    r"supplementary-material|article-info|article-metrics|external-links))+$",
+    re.IGNORECASE,
+)
+
+
+def _extract_rxiv_doi(url: str) -> Optional[str]:
+    """Extract the DOI from a bioRxiv/medRxiv content URL.
+
+    Handles:
+    - https://www.biorxiv.org/content/10.1101/2023.01.01.522000v1
+    - https://www.biorxiv.org/content/10.64898/2026.12.02.770943v1.full.pdf
+    - https://www.biorxiv.org/content/10.1101/2023.01.01.522000v2.full.pdf+html
+    - https://www.medrxiv.org/content/10.1101/2023.01.01.23284000v1.abstract
+    - https://www.biorxiv.org/content/biorxiv/early/2023/01/02/2023.01.01.522000.full.pdf
+
+    Args:
+        url: URL to inspect
+
+    Returns:
+        The bare DOI (no version or page suffix), or None if not an rxiv URL
+    """
+    m = _RXIV_URL.search(url)
+    if m:
+        doi = m.group(1).rstrip(".,;")
+        doi = _RXIV_VERSION_TAIL.sub("", doi)
+        doi = _RXIV_PAGE_TAIL.sub("", doi)
+        return doi or None
+
+    # Older "early" URLs omit the DOI prefix; all of those predate the
+    # openRxiv prefix change, so they belong to 10.1101.
+    m = re.search(
+        r"(?:bio|med)rxiv\.org/content/(?:\w+/)?early/\d{4}/\d{2}/\d{2}/([^\s/?#]+)",
+        url,
+        re.IGNORECASE,
+    )
+    if m:
+        suffix = _RXIV_PAGE_TAIL.sub("", _RXIV_VERSION_TAIL.sub("", m.group(1)))
+        if suffix:
+            return f"10.1101/{suffix}"
+    return None
+
+
 def lookup_arxiv(doi: str) -> Optional[CrossrefResult]:
     """Lookup metadata using the python-arxiv library."""
     import arxiv
@@ -269,6 +322,11 @@ def extract_doi_from_url(url: str) -> Optional[str]:
     if arxiv_id:
         # Return full arXiv DOI for consistency
         return f"10.48550/arXiv.{arxiv_id}", "arXiv"
+
+    # bioRxiv / medRxiv content URLs carry the DOI plus page decorations
+    rxiv_doi = _extract_rxiv_doi(url)
+    if rxiv_doi:
+        return rxiv_doi, "publisher"
 
     # Plain DOI pattern (10.xxxx/...)
     # Match DOI with any non-whitespace characters after the slash

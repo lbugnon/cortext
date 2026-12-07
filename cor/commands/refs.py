@@ -59,6 +59,7 @@ def add(identifier: str, key: str | None, tags: tuple, no_edit: bool):
     - A DOI: 10.1234/example.2024
     - A DOI URL: https://doi.org/10.1234/example
     - A publisher URL containing a DOI
+    - A bioRxiv/medRxiv page or PDF link (.../content/10.1101/...v1.full.pdf)
 
     Examples:
         cor ref add 10.1234/example.2024
