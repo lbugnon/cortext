@@ -247,6 +247,9 @@ def init(ctx, yes: bool, with_calendar: bool, with_telegram: bool, no_agent: boo
 # Files starting with . or # are considered temporal/backup files
 .*
 #*
+
+# Reference PDFs (binary, kept out of git)
+ref/pdf/
 """
         gitignore_path.write_text(gitignore_content)
         log_verbose(f"Created {gitignore_path}")
@@ -437,10 +440,10 @@ def example_vault(ctx):
     # ===== REFERENCES =====
     log_info("Adding reference examples...")
     # Add a few classic deep-learning papers related to the foundation model project
-    run_cor("ref", "add", "10.48550/arXiv.1706.03762", "--key", "vaswani2017attention", "--no-edit")  # Attention Is All You Need
-    run_cor("ref", "add", "10.48550/arXiv.1412.6980", "--key", "kingma2014adam", "--no-edit")  # Adam
-    run_cor("ref", "add", "10.48550/arXiv.1512.03385", "--key", "he2015deep", "--no-edit")  # Deep residual learning
-    run_cor("ref", "add", "10.48550/arXiv.1207.0580", "--no-edit")  # Dropout, key is optional
+    run_cor("ref", "add", "10.48550/arXiv.1706.03762", "--key", "vaswani2017attention", "--no-edit", "--no-pdf")  # Attention Is All You Need
+    run_cor("ref", "add", "10.48550/arXiv.1412.6980", "--key", "kingma2014adam", "--no-edit", "--no-pdf")  # Adam
+    run_cor("ref", "add", "10.48550/arXiv.1512.03385", "--key", "he2015deep", "--no-edit", "--no-pdf")  # Deep residual learning
+    run_cor("ref", "add", "10.48550/arXiv.1207.0580", "--no-edit", "--no-pdf")  # Dropout, key is optional
     
     # ===== RENAME A PROJECT =====
     run_cor("rename", "evaluation_suite", "eval-suite")

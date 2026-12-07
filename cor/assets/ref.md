@@ -2,7 +2,7 @@
 type: note
 created: {date}
 modified: {date}
-tags: []
+tags: {tags}
 ---
 # {title}
 {authors}
