@@ -67,7 +67,9 @@ def result_to_bib_entry(citekey: str, result: CrossrefResult) -> dict:
     if result.year:
         entry["year"] = str(result.year)
     if result.journal:
-        entry["journal"] = escape_bibtex(result.journal)
+        # Proceedings papers name their venue in booktitle, not journal.
+        venue_field = "booktitle" if result.entry_type in ("inproceedings", "incollection") else "journal"
+        entry[venue_field] = escape_bibtex(result.journal)
     if result.volume:
         entry["volume"] = str(result.volume)
     if result.pages:

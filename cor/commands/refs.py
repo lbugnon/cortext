@@ -10,7 +10,10 @@ from ..schema import DATE_TIME
 import click
 
 from ..exceptions import ValidationError, NotFoundError, AlreadyExistsError, ExternalServiceError
-from ..crossref import lookup_doi, extract_doi_from_url, CrossrefResult, find_pdf_url, download_pdf
+from ..crossref import (
+    lookup_doi, extract_doi_from_url, CrossrefResult, find_pdf_url, download_pdf,
+    unpaywall_email,
+)
 from ..bibtex import add_bib_entry, list_bib_entries, get_bib_entry, remove_bib_entry
 from ..core.refs import (
     generate_citekey,
@@ -71,8 +74,13 @@ def _store_pdf(notes_dir: Path, citekey: str, doi: str, pdf_file: Path | None) -
     else:
         url = find_pdf_url(doi)
         if not url:
-            log_info("No open-access PDF found. Attach one later with: "
-                     f"cor ref pdf {citekey} <file>")
+            if unpaywall_email():
+                log_info("No open-access PDF found. Attach one later with: "
+                         f"cor ref pdf {citekey} <file>")
+            else:
+                log_info("No PDF source known for this DOI. Set `unpaywall_email` in the "
+                         "config (or UNPAYWALL_EMAIL) to look up open-access copies, "
+                         f"or attach one with: cor ref pdf {citekey} <file>")
             return None
         log_info(f"Downloading PDF: {url}")
         if not download_pdf(url, dest):
@@ -116,22 +124,25 @@ def add(identifier: str, key: str | None, tags: tuple, no_edit: bool,
     - A DOI: 10.1234/example.2024
     - A DOI URL: https://doi.org/10.1234/example
     - A publisher URL containing a DOI
+    - An arXiv URL or ID: https://arxiv.org/abs/1706.03762
+    - An ACL Anthology URL or ID: https://aclanthology.org/2026.findings-emnlp.141.pdf
 
     Examples:
         cor ref add 10.1234/example.2024
         cor ref add https://doi.org/10.1234/example
+        cor ref add https://aclanthology.org/2026.findings-emnlp.141.pdf
         cor ref add --key smith2024ml 10.1234/example
         cor ref add -t machine-learning -t nlp 10.1234/example
         cor ref add --pdf ~/Downloads/paper.pdf 10.1234/example
 
     The PDF is downloaded to ref/pdf/<citekey>.pdf by default (kept out of
-    git). arXiv papers always resolve; other DOIs are looked up on Unpaywall
+    git). arXiv, bioRxiv/medRxiv and ACL Anthology papers always resolve; other DOIs are looked up on Unpaywall
     when `unpaywall_email` is set in the config or UNPAYWALL_EMAIL in the env.
     """
     notes_dir = get_notes_dir()
 
     # Extract DOI from identifier
-    doi, _ = extract_doi_from_url(identifier)
+    doi, source = extract_doi_from_url(identifier)
 
     if not doi:
         raise ValidationError(
@@ -147,13 +158,20 @@ def add(identifier: str, key: str | None, tags: tuple, no_edit: bool,
 
     log_info(f"Looking up DOI: {doi}")
 
-    # Fetch metadata from Crossref
+    # Fetch metadata (Crossref, arXiv or ACL Anthology)
     result = lookup_doi(doi)
     if not result:
         raise ExternalServiceError(
             f"Could not fetch metadata for DOI: {doi}\n"
             "Please check the DOI is correct and try again."
         )
+    # The identifier may not be the stored DOI (e.g. an ACL Anthology ID)
+    if result.doi and result.doi.lower() != doi.lower():
+        existing_citekey = has_doi_in_bib(notes_dir, result.doi)
+        if existing_citekey:
+            raise AlreadyExistsError(
+                f"Reference with DOI {result.doi} already exists: {existing_citekey}"
+            )
 
     # Display found info
     authors_str = "; ".join(result.authors[:3])
@@ -193,7 +211,9 @@ def add(identifier: str, key: str | None, tags: tuple, no_edit: bool,
     log_info(f"Cite with: [{citekey}](ref/{citekey})")
 
     if not no_pdf:
-        _store_pdf(notes_dir, citekey, result.doi or doi, pdf_file)
+        # ACL Anthology hosts every PDF, even when the DOI is a journal's (TACL)
+        pdf_key = doi if source == "ACL" else (result.doi or doi)
+        _store_pdf(notes_dir, citekey, pdf_key, pdf_file)
 
     # Open in editor unless --no-edit
     if not no_edit:

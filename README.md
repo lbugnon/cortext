@@ -505,6 +505,8 @@ Manage bibliography as markdown notes in `ref/` and a BibLaTeX file `ref/referen
       - A DOI: `10.xxxx/abcd.2024`
       - A DOI URL: `https://doi.org/10.xxxx/abcd.2024` or publisher paths containing a DOI (e.g., `https://www.biorxiv.org/content/10.1101/...`)
       - An arXiv URL or ID: `https://arxiv.org/abs/1706.03762` or `1706.03762` (mapped to `10.48550/arXiv.<id>`)
+      - PDFs download automatically for arXiv, bioRxiv/medRxiv and ACL Anthology papers; for other DOIs set `unpaywall_email` in the config (or `UNPAYWALL_EMAIL`) to look up open-access copies
+      - An ACL Anthology URL, ID or DOI: `https://aclanthology.org/2026.findings-emnlp.141.pdf`, `P19-1001` or `10.18653/v1/P19-1001` (metadata, abstract and PDF come from the Anthology, so workshop papers without a DOI work too)
    - Behavior: creates `ref/<citekey>.md` and updates `ref/references.bib`.
    - Note: does not scrape publisher pages. If the URL does not contain a DOI, a friendly error explains how to supply one.
 
@@ -537,6 +539,9 @@ cor ref add https://www.biorxiv.org/content/10.1101/2025.07.24.666581v1
 
 # Add from arXiv ID
 cor ref add 1706.03762
+
+# Add from an ACL Anthology link (PDF or landing page)
+cor ref add https://aclanthology.org/2026.findings-emnlp.141.pdf
 
 # Custom citekey and tags
 cor ref add 10.1101/2025.07.24.666581 --key smith2026transformers --tags ml --tags nlp
@@ -950,7 +955,7 @@ cortex_pkm/                 # Repository root
 │   ├── exceptions.py       # Custom exception hierarchy
 │   ├── utils.py            # Utility functions (incl. NLP date/tag parsing)
 │   ├── completions.py      # Shell completion logic
-│   ├── crossref.py         # Crossref/arXiv DOI lookup
+│   ├── crossref.py         # Crossref/arXiv/ACL Anthology lookup
 │   ├── bibtex.py           # references.bib read/write
 │   ├── dependencies.py     # Task/project dependency logic
 │   ├── cli/                # CLI entry point & command groups

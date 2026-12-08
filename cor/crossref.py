@@ -172,6 +172,136 @@ def lookup_arxiv(doi: str) -> Optional[CrossrefResult]:
         return None
 
 
+# ACL Anthology IDs: new style "2026.findings-emnlp.141", old style "P19-1001".
+_ACL_ID = r"(\d{4}\.[a-z][a-z0-9-]*\.\d+|[A-Z]\d{2}-\d{4})"
+_MODS_NS = "{http://www.loc.gov/mods/v3}"
+
+
+def _extract_acl_id(text: str) -> Optional[str]:
+    """Extract an ACL Anthology ID from a URL, DOI or bare ID.
+
+    Handles:
+    - https://aclanthology.org/2026.findings-emnlp.141.pdf -> 2026.findings-emnlp.141
+    - https://aclanthology.org/P19-1001/ -> P19-1001
+    - https://www.aclweb.org/anthology/P19-1001 -> P19-1001
+    - 10.18653/v1/P19-1001 or 10.18653/2026.findings-emnlp.141 (ACL DOIs)
+    - 2026.findings-emnlp.141 or P19-1001 (bare IDs)
+    """
+    if not text:
+        return None
+    text = text.strip()
+    for prefix in (r"aclanthology\.org/(?:anthology/)?", r"aclweb\.org/anthology/",
+                   r"10\.18653/(?:v1/)?"):
+        m = re.search(prefix + _ACL_ID, text)
+        if m:
+            return m.group(1)
+    m = re.fullmatch(_ACL_ID + r"(?:\.pdf)?", text)
+    return m.group(1) if m else None
+
+
+def _fetch_acl_abstract(acl_id: str) -> Optional[str]:
+    """Read a paper's abstract from its ACL Anthology landing page.
+
+    The MODS export omits many abstracts that the HTML page shows.
+    """
+    import html
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(
+            f"https://aclanthology.org/{acl_id}/",
+            headers={"User-Agent": _PDF_USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            page = resp.read().decode("utf-8", errors="replace")
+    except Exception:
+        return None
+    m = re.search(r'class="?card-body acl-abstract"?>(.*?)</div>\s*</div>', page, re.S)
+    if not m:
+        return None
+    block = re.sub(r"<h5[^>]*>.*?</h5>", "", m.group(1), flags=re.S)
+    return _clean_abstract(html.unescape(block))
+
+
+def lookup_acl(acl_id: str) -> Optional[CrossrefResult]:
+    """Fetch metadata from the ACL Anthology's MODS XML export.
+
+    The Anthology is used instead of Crossref because it covers every paper
+    (workshop papers often have no DOI) and includes abstracts.
+    """
+    import urllib.request
+    import xml.etree.ElementTree as ET
+
+    acl_id = _extract_acl_id(acl_id) or acl_id
+    ns = _MODS_NS
+    try:
+        req = urllib.request.Request(
+            f"https://aclanthology.org/{acl_id}.xml",
+            headers={"User-Agent": _PDF_USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            root = ET.fromstring(resp.read())
+
+        mods = root if root.tag == f"{ns}mods" else root.find(f"{ns}mods")
+        if mods is None:
+            return None
+
+        def text(el, path):
+            node = el.find(path) if el is not None else None
+            return " ".join(node.text.split()) if node is not None and node.text else None
+
+        title = text(mods, f"{ns}titleInfo/{ns}title") or "Untitled"
+
+        # Direct-child <name>s only: the host <relatedItem> lists editors.
+        authors: list[str] = []
+        for name in mods.findall(f"{ns}name"):
+            if text(name, f"{ns}role/{ns}roleTerm") not in (None, "author"):
+                continue
+            family = text(name, f"{ns}namePart[@type='family']") or ""
+            given = text(name, f"{ns}namePart[@type='given']") or ""
+            authors.append(_format_author({"family": family, "given": given}))
+        if not authors:
+            authors = ["Unknown"]
+
+        date = text(mods, f"{ns}originInfo/{ns}dateIssued") or ""
+        year = int(date[:4]) if date[:4].isdigit() else None
+
+        host = mods.find(f"{ns}relatedItem[@type='host']")
+        venue = text(host, f"{ns}titleInfo/{ns}title")
+        publisher = text(host, f"{ns}originInfo/{ns}publisher")
+        genres = {(g.text or "").strip() for g in host.findall(f"{ns}genre")} if host is not None else set()
+        entry_type = "article" if genres & {"periodical", "academic journal"} else "inproceedings"
+
+        volume = None
+        for detail in mods.iter(f"{ns}detail"):
+            if detail.get("type") == "volume":
+                volume = text(detail, f"{ns}number")
+                break
+
+        pages = None
+        start = text(mods, f"{ns}part/{ns}extent[@unit='page']/{ns}start")
+        end = text(mods, f"{ns}part/{ns}extent[@unit='page']/{ns}end")
+        if start:
+            pages = f"{start}--{end}" if end else start
+
+        return CrossrefResult(
+            title=title,
+            authors=authors,
+            year=year,
+            doi=text(mods, f"{ns}identifier[@type='doi']") or "",
+            journal=venue,
+            volume=volume,
+            pages=pages,
+            publisher=publisher,
+            abstract=text(mods, f"{ns}abstract") or _fetch_acl_abstract(acl_id),
+            entry_type=entry_type,
+            url=text(mods, f"{ns}location/{ns}url") or f"https://aclanthology.org/{acl_id}/",
+        )
+    except Exception as e:
+        print(f"ACL Anthology lookup failed: {e}")
+        return None
+
+
 def lookup_doi(doi: str) -> Optional[CrossrefResult]:
     """Fetch metadata from Crossref for a DOI.
 
@@ -190,6 +320,8 @@ def lookup_doi(doi: str) -> Optional[CrossrefResult]:
     # Handle arXiv DOIs via arxiv API
     if publisher == "arXiv":
         return lookup_arxiv(doi)
+    if publisher == "ACL":
+        return lookup_acl(doi)
 
     try:
         from habanero import Crossref
@@ -257,6 +389,7 @@ def extract_doi_from_url(url: str) -> Optional[str]:
     - https://dx.doi.org/10.1234/example
     - https://arxiv.org/abs/1706.03762
     - 1706.03762 (arXiv ID)
+    - https://aclanthology.org/2026.findings-emnlp.141.pdf (ACL Anthology)
     - 10.1234/example (plain DOI)
 
     Returns:
@@ -272,6 +405,11 @@ def extract_doi_from_url(url: str) -> Optional[str]:
     if arxiv_id:
         # Return full arXiv DOI for consistency
         return f"10.48550/arXiv.{arxiv_id}", "arXiv"
+
+    # ACL Anthology URL, ACL DOI (10.18653/...) or bare Anthology ID
+    acl_id = _extract_acl_id(url)
+    if acl_id:
+        return acl_id, "ACL"
 
     # Plain DOI pattern (10.xxxx/...)
     # Match DOI with any non-whitespace characters after the slash
@@ -296,11 +434,52 @@ def extract_doi_from_url(url: str) -> Optional[str]:
 
 _PDF_USER_AGENT = "cortex-pkm (reference manager)"
 
+# DOI prefixes used by bioRxiv/medRxiv (10.1101 is shared with CSHL journals).
+_RXIV_DOI_PREFIXES = ("10.1101/", "10.64898/")
+
+
+def _find_rxiv_pdf(doi: str) -> Optional[str]:
+    """Find the PDF of the latest version of a bioRxiv/medRxiv preprint.
+
+    Asks the bioRxiv API rather than Unpaywall, which needs a contact email
+    and lags days behind new preprints.
+    """
+    import json
+    import urllib.request
+
+    if not doi.lower().startswith(_RXIV_DOI_PREFIXES):
+        return None
+    for server in ("biorxiv", "medrxiv"):
+        try:
+            req = urllib.request.Request(
+                f"https://api.biorxiv.org/details/{server}/{doi}",
+                headers={"User-Agent": _PDF_USER_AGENT},
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                versions = json.load(resp).get("collection") or []
+        except Exception:
+            continue
+        if versions:
+            latest = versions[-1]
+            return (f"https://www.{server}.org/content/"
+                    f"{latest.get('doi', doi)}v{latest.get('version', 1)}.full.pdf")
+    return None
+
+
+def unpaywall_email() -> Optional[str]:
+    """Contact email for Unpaywall, from UNPAYWALL_EMAIL or the config."""
+    import os
+    from .config import load_config
+
+    return os.environ.get("UNPAYWALL_EMAIL") or load_config().get("unpaywall_email")
+
 
 def find_pdf_url(doi: str) -> Optional[str]:
     """Find a freely downloadable PDF URL for a DOI.
 
     - arXiv DOIs map directly to ``https://arxiv.org/pdf/<id>``.
+    - ACL Anthology IDs and DOIs map to ``https://aclanthology.org/<id>.pdf``.
+    - bioRxiv/medRxiv DOIs are resolved through the bioRxiv API.
     - Other DOIs are looked up on Unpaywall, which requires a contact email.
       It is only queried when ``UNPAYWALL_EMAIL`` (env) or ``unpaywall_email``
       (config) is set, so no personal data is sent unless opted in.
@@ -316,10 +495,14 @@ def find_pdf_url(doi: str) -> Optional[str]:
     arxiv_id = _extract_arxiv_id(doi)
     if arxiv_id:
         return f"https://arxiv.org/pdf/{arxiv_id}"
+    acl_id = _extract_acl_id(doi)
+    if acl_id:
+        return f"https://aclanthology.org/{acl_id}.pdf"
+    rxiv_url = _find_rxiv_pdf(doi)
+    if rxiv_url:
+        return rxiv_url
 
-    from .config import load_config
-
-    email = os.environ.get("UNPAYWALL_EMAIL") or load_config().get("unpaywall_email")
+    email = unpaywall_email()
     if not email:
         return None
 
