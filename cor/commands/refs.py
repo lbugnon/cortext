@@ -126,6 +126,7 @@ def add(identifier: str, key: str | None, tags: tuple, no_edit: bool,
     - A publisher URL containing a DOI
     - An arXiv URL or ID: https://arxiv.org/abs/1706.03762
     - An ACL Anthology URL or ID: https://aclanthology.org/2026.findings-emnlp.141.pdf
+    - A bioRxiv/medRxiv page or PDF link (.../content/10.1101/...v1.full.pdf)
 
     Examples:
         cor ref add 10.1234/example.2024

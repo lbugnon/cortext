@@ -371,3 +371,40 @@ def test_find_pdf_url_rxiv_latest_version_without_unpaywall(fake_rxiv_api, monke
     )
     # Unknown to the API and no Unpaywall email: nothing found
     assert crossref.find_pdf_url("10.1101/gr.123456.111") is None
+
+
+# --- URL / DOI extraction --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "identifier, expected",
+    [
+        # bioRxiv/medRxiv page decorations must not leak into the DOI
+        ("https://www.biorxiv.org/content/10.64898/2026.12.02.770943v1.full.pdf",
+         "10.64898/2026.12.02.770943"),
+        ("https://www.biorxiv.org/content/10.64898/2026.12.02.770943v1.full",
+         "10.64898/2026.12.02.770943"),
+        ("https://www.biorxiv.org/content/10.1101/2025.07.24.666581v1",
+         "10.1101/2025.07.24.666581"),
+        ("https://www.biorxiv.org/content/10.1101/2025.07.24.666581v12.full.pdf+html",
+         "10.1101/2025.07.24.666581"),
+        ("https://www.biorxiv.org/content/10.1101/2025.07.24.666581.full.pdf",
+         "10.1101/2025.07.24.666581"),
+        ("https://www.biorxiv.org/content/10.1101/2025.07.24.666581v2.full.pdf?download=true#page=3",
+         "10.1101/2025.07.24.666581"),
+        ("https://www.medrxiv.org/content/10.1101/2023.01.01.23284000v1.abstract",
+         "10.1101/2023.01.01.23284000"),
+        ("https://www.biorxiv.org/content/biorxiv/early/2023/01/02/2023.01.01.522000.full.pdf",
+         "10.1101/2023.01.01.522000"),
+        ("https://www.biorxiv.org/content/10.1101/123456v1.full.pdf",
+         "10.1101/123456"),
+        # Unchanged behaviour
+        ("https://doi.org/10.1101/2025.07.24.666581", "10.1101/2025.07.24.666581"),
+        ("10.1234/example.2024", "10.1234/example.2024"),
+        ("https://arxiv.org/abs/1706.03762", "10.48550/arXiv.1706.03762"),
+    ],
+)
+def test_extract_doi_from_url(identifier, expected):
+    from cor.crossref import extract_doi_from_url
+
+    doi, _ = extract_doi_from_url(identifier)
+    assert doi == expected
